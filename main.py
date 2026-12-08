@@ -232,6 +232,10 @@ def stem(word):
     """Very light stemmer: 'seeds' -> 'seed', 'composting' -> 'compost', 'planted' -> 'plant'."""
     if word in {"seedbed", "series", "species"}:
         return word
+    if word in {"production", "produced", "producing"}:
+        return "produce"
+    if word.endswith("oes") and len(word) > 5:
+        return word[:-2]
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
     for suffix in ("ing", "ed", "s"):
@@ -263,27 +267,29 @@ COMPOST_ACTION_QUERY = re.compile(
     r"\bhow\s+(?:do|to|can|should|does)\b.*\bcompost(?:ing)?\b", re.I)
 GROWING_QUERY = re.compile(
     r"\b(?:grow(?:ing)?|cultivat(?:e|ing|ion)|farm(?:ing)?|rais(?:e|ing)|"
-    r"plant(?:ing)?|propagat(?:e|ing|ion))\b", re.I)
+    r"plant(?:ing)?|propagat(?:e|ing|ion)|produc(?:e|es|ed|ing|tion))\b", re.I)
 QUERY_ACTION_WORDS = {
     "grow", "growing", "cultivate", "cultivating", "cultivation", "cultivat",
     "farm", "farming", "raise", "raising", "rais", "plant", "planting",
+    "produce", "produces", "produced", "producing", "production",
     "seed", "seedling", "seedbed", "soil", "land", "preparation", "prepare",
     "sow", "sowing", "transplant", "transplanting", "propagation", "nursery",
     "site", "selection", "step", "steps", "make", "making", "build", "building",
     "create", "creating", "process", "processing", "procedure", "method",
     "propagate", "propagating", "propagation", "propagat",
 }
-START_STAGE_HEADING = re.compile(
+GROWING_GUIDANCE_HEADING = re.compile(
     r"\b(?:site selection|variety selection|site preparation|(?:soil|land) preparation|"
     r"potting medium|growing medium|planting materials?|"
-    r"seed(?:ling)?(?:bed)?(?: preparation| production)?|sowing|planting|"
+    r"seed(?:ling)?(?:bed)?(?: preparation| production)?|minimum soil depths?|"
+    r"root systems?|sowing|planting|"
     r"transplanting|rooting|nursery)\b", re.I)
 HEADING_LINE = re.compile(r"^#{1,6}[ \t]+(.+)$", re.M)
 
 
 class BM25Retriever:
     """Plain-Python BM25: scores each passage by the question's words, weighted by how rare each word is.
-    Headings count extra, and crop-specific growing queries prefer matching starting-stage passages."""
+    Headings count extra, and crop-specific growing queries prefer matching cultivation guidance."""
 
     def __init__(self, chunks, k1=1.5, b=0.5, heading_boost=3):
         self.chunks, self.k1, self.b = chunks, k1, b
@@ -327,9 +333,10 @@ class BM25Retriever:
         explicit_procedure = bool(EXPLICIT_PROCEDURE.search(question))
         procedure_query = bool(PROCEDURE_QUERY.search(question) or COMPOST_ACTION_QUERY.search(question))
         definition_query = bool(WHAT_IS.match(question))
-        prefer_starting_stage = bool(GROWING_QUERY.search(question) and topic_terms)
+        prefer_growing_guidance = bool(GROWING_QUERY.search(question) and topic_terms)
         scored = []
         topic_scored = []
+        growing_guidance_scored = []
         procedure_sequence = False
         for i, tf in enumerate(self.tf):
             heading = self._heading(i)
@@ -337,6 +344,7 @@ class BM25Retriever:
             topic_overlap = topic_terms.intersection(heading_terms)
             min_topic_overlap = max(1, math.ceil(len(topic_terms) * 0.6))
             topic_matches_heading = len(topic_overlap) >= min_topic_overlap
+            topic_matches_passage = len(topic_terms.intersection(tf)) >= min_topic_overlap
             if definition_query and topic_terms and not topic_overlap:
                 continue
             norm = self.k1 * (1 - self.b + self.b * self.length[i] / self.avg)
@@ -346,13 +354,18 @@ class BM25Retriever:
                                             and topic_terms and not topic_matches_heading))
             if (score > 0 and explicit_procedure and topic_matches_heading):
                 score *= 1.25
-            if (score > 0 and prefer_starting_stage and START_STAGE_HEADING.search(heading)
-                    and topic_matches_heading):
+            if (score > 0 and prefer_growing_guidance and GROWING_GUIDANCE_HEADING.search(heading)
+                    and topic_matches_passage):
                 score *= 1.5
             if score > 0:
                 scored.append((score, i))
+                if (prefer_growing_guidance and topic_matches_passage
+                        and GROWING_GUIDANCE_HEADING.search(heading)):
+                    growing_guidance_scored.append((score, i))
                 if procedure_query and topic_matches_heading:
                     topic_scored.append((score, i))
+        if growing_guidance_scored:
+            scored = growing_guidance_scored
         if topic_scored:
             scored = topic_scored
             if PROCEDURE_SEQUENCE_QUERY.search(question) or COMPOST_ACTION_QUERY.search(question):
