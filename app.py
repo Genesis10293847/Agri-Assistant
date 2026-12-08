@@ -9,7 +9,6 @@ from main import (MD_DIR, build_vocabulary, correct_query, get_index, get_retrie
                   query_language_response, query_restriction_response, query_topic_response,
                   source_label)
 
-# Use ONLY this file. Set to None to use every .md file in MD_DIR.
 KB_FILE = "merged_knowledge_base.md"
 
 st.set_page_config(page_title="Agri Assistant", page_icon="🌾", layout="wide", initial_sidebar_state="collapsed")
@@ -109,9 +108,9 @@ def render_results(results, note=None, key="", allow_next=False, response=None):
     for r in results:
         heading, topic, body = split_passage(r["text"])
         with st.container(border=True):
-            st.markdown(body)  # the answer text first
+            st.markdown(body)
             source = [f"📄 **{r['label']}**"] + [x for x in (heading, topic) if x]
-            st.caption("  \n".join(source))  # then where it came from
+            st.caption("  \n".join(source))
         if (allow_next and is_procedure(heading, topic)
                 and (r["source"], r["chunk"] + 1) in passages
                 and (r["source"], r["chunk"] + 1) not in shown_passages):
@@ -138,7 +137,6 @@ st.markdown(
 
 prompt = st.chat_input("Ask a question, e.g. how do I make compost?")
 
-# 1) Handle a new question first: only update state, render nothing here.
 if prompt:
     last = next((m["results"][-1] for m in reversed(st.session_state.messages)
                  if m["role"] == "assistant" and m.get("results")), None)
@@ -155,13 +153,12 @@ if prompt:
         fixed = correct_query(normalized, vocabulary)
         docs = retriever.invoke(fixed, top_k)
         msg = {"role": "assistant",
-               "note": fixed if fixed != normalized else None,  # shown only when a typo was corrected
+               "note": fixed if fixed != normalized else None,
                "results": [make_result(source_label(d), d.page_content, d.metadata.get("source"),
                                        d.metadata.get("chunk", -1)) for d in docs]}
     st.session_state.messages.append(msg)
     st.rerun()
 
-# 2) Render the whole conversation from one place, with one key scheme.
 last_index = len(st.session_state.messages) - 1
 for i, m in enumerate(st.session_state.messages):
     if m["role"] == "user":
